@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>AR名刺</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <script src="https://cdn.jsdelivr.net/npm/aframe@1.5.0/dist/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    #hint {
+      position: fixed; bottom: 18px; left: 0; right: 0; z-index: 10;
+      text-align: center; color: #fff; font-family: sans-serif; font-size: 13px;
+      text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="hint">名刺の裏面(等高線の面)にカメラを向けてください</div>
+
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; filterMinCF: 0.0001; filterBeta: 0.005; warmupTolerance: 3; missTolerance: 8"
+    color-space="sRGB"
+    embedded
+    renderer="colorManagement: true; physicallyCorrectLights: true; antialias: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-assets>
+      <!-- 手持ちのGLBがある場合はここに追加:
+      <a-asset-item id="logoModel" src="./logo.glb"></a-asset-item> -->
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- targetIndex 0 = 名刺裏面 -->
+    <a-entity mindar-image-target="targetIndex: 0">
+
+      <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+      <a-entity light="type: directional; intensity: 1.4" position="0.5 1 1.5"></a-entity>
+
+      <!-- 名刺の面 = XY平面 / Z が手前。rotation 90 0 0 で「カード上に立つ」向きにする -->
+      <a-entity position="0 0 0.25" rotation="90 0 0">
+
+        <!-- ふわふわ上下 -->
+        <a-entity animation="property: position; from: 0 -0.03 0; to: 0 0.03 0; dir: alternate; dur: 2000; loop: true; easing: easeInOutSine">
+
+          <!-- 回転するロゴグループ -->
+          <a-entity animation="property: rotation; to: 0 360 0; dur: 6000; loop: true; easing: linear">
+
+            <!-- ▼ ロゴが決まったらここを差し替え(a-textの値 or GLBモデル) -->
+            <a-text value="LOGO" align="center" anchor="center"
+                    color="#1a1512" width="2.2"
+                    position="0 0 0.001"
+                    font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"
+                    negate="false"></a-text>
+            <a-text value="LOGO" align="center" anchor="center"
+                    color="#1a1512" width="2.2"
+                    position="0 0 -0.001" rotation="0 180 0"
+                    font="https://cdn.aframe.io/fonts/Exo2Bold.fnt"></a-text>
+
+            <!-- 周囲のリング -->
+            <a-torus radius="0.42" radius-tubular="0.006" rotation="90 0 0"
+                     material="color: #C9A227; metalness: 0.8; roughness: 0.25"></a-torus>
+            <a-torus radius="0.52" radius-tubular="0.004" rotation="75 0 20"
+                     material="color: #1a1512; metalness: 0.4; roughness: 0.5"></a-torus>
+
+            <!-- アクセントの粒 -->
+            <a-sphere radius="0.02" position="0.42 0 0" material="color: #C9A227; metalness: 0.9"></a-sphere>
+            <a-sphere radius="0.015" position="-0.42 0 0" material="color: #1a1512"></a-sphere>
+
+            <!-- GLBを使う場合(上のa-text/torusを消してコメント解除):
+            <a-gltf-model src="#logoModel" scale="0.3 0.3 0.3"
+                          animation-mixer></a-gltf-model> -->
+          </a-entity>
+        </a-entity>
+
+        <!-- 影っぽい楕円(接地感) -->
+        <a-entity position="0 -0.28 0" rotation="-90 0 0">
+          <a-circle radius="0.3" material="color: #000; opacity: 0.25; transparent: true"
+                    scale="1 0.6 1"></a-circle>
+        </a-entity>
+      </a-entity>
+
+    </a-entity>
+  </a-scene>
+
+  <script>
+    const scene = document.querySelector('a-scene');
+    const hint = document.getElementById('hint');
+    const target = document.querySelector('[mindar-image-target]');
+    target.addEventListener('targetFound', () => { hint.style.display = 'none'; });
+    target.addEventListener('targetLost',  () => { hint.style.display = 'block'; });
+  </script>
+</body>
+</html>
