@@ -14,12 +14,50 @@
       text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none;
     }
   </style>
+  <script>
+    // トラッキング結果をさらに補間して揺れを抑える安定化レイヤー。
+    // MindARのanchor(mindar-image-target)の姿勢を毎フレーム読み取り、
+    // 表示用エンティティへ lerp(位置) / slerp(回転) でなめらかに追従させる。
+    AFRAME.registerComponent('smooth-follow', {
+      schema: {
+        target: { type: 'selector' },
+        posFactor: { default: 0.25 },  // 小さいほど滑らか(遅延増)
+        rotFactor: { default: 0.25 }
+      },
+      init() {
+        this.tPos = new THREE.Vector3();
+        this.tQuat = new THREE.Quaternion();
+        this.tScale = new THREE.Vector3();
+        this.snapNext = true;
+        this.el.object3D.visible = false;
+      },
+      tick() {
+        const anchor = this.data.target && this.data.target.object3D;
+        if (!anchor) return;
+        const o = this.el.object3D;
+        if (!anchor.visible) { o.visible = false; this.snapNext = true; return; }
+        anchor.updateMatrixWorld();
+        anchor.matrixWorld.decompose(this.tPos, this.tQuat, this.tScale);
+        if (this.snapNext) {
+          o.position.copy(this.tPos);
+          o.quaternion.copy(this.tQuat);
+          o.scale.copy(this.tScale);
+          this.snapNext = false;
+        } else {
+          o.position.lerp(this.tPos, this.data.posFactor);
+          o.quaternion.slerp(this.tQuat, this.data.rotFactor);
+          o.scale.lerp(this.tScale, this.data.posFactor);
+        }
+        o.visible = true;
+      }
+    });
+  </script>
 </head>
 <body>
   <div id="hint">名刺の裏面(等高線の面)にカメラを向けてください</div>
 
   <a-scene
-    mindar-image="imageTargetSrc: ./targets.mind; filterMinCF: 0.0001; filterBeta: 0.005; warmupTolerance: 3; missTolerance: 8"
+    mindar-image="imageTargetSrc: ./targets.mind; filterMinCF: 0.0001; filterBeta: 0.001; warmupTolerance: 3; missTolerance: 8"
     color-space="sRGB"
     renderer="colorManagement: true; physicallyCorrectLights: true; antialias: true"
     vr-mode-ui="enabled: false"
@@ -32,17 +70,21 @@
 
     <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
 
-    <!-- targetIndex 0 = 名刺裏面 -->
-    <a-entity mindar-image-target="targetIndex: 0">
+    <!-- ライトはシーン直下(常時有効) -->
+    <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+    <a-entity light="type: directional; intensity: 1.4" position="0.5 1 1.5"></a-entity>
 
-      <a-entity light="type: ambient; intensity: 0.9"></a-entity>
-      <a-entity light="type: directional; intensity: 1.4" position="0.5 1 1.5"></a-entity>
+    <!-- トラッキングanchor(表示物は持たない) -->
+    <a-entity id="anchor" mindar-image-target="targetIndex: 0"></a-entity>
 
-      <!-- 名刺の面 = XY平面 / Z が手前。rotation 90 0 0 で「カード上に立つ」向きにする -->
-      <a-entity position="0 0 0.25" rotation="90 0 0">
+    <!-- 表示コンテンツ: anchorをなめらかに追従 -->
+    <a-entity smooth-follow="target: #anchor; posFactor: 0.25; rotFactor: 0.25">
 
-        <!-- ふわふわ上下 -->
-        <a-entity animation="property: position; from: 0 -0.03 0; to: 0 0.03 0; dir: alternate; dur: 2000; loop: true; easing: easeInOutSine">
+      <!-- 名刺の面 = XY平面 / Z が手前。浮かせすぎると揺れが増幅されるため高さ控えめ -->
+      <a-entity position="0 0 0.16" rotation="90 0 0">
+
+        <!-- ふわふわ上下(振幅小さめ) -->
+        <a-entity animation="property: position; from: 0 -0.015 0; to: 0 0.015 0; dir: alternate; dur: 2200; loop: true; easing: easeInOutSine">
 
           <!-- 回転するロゴグループ -->
           <a-entity animation="property: rotation; to: 0 360 0; dur: 6000; loop: true; easing: linear">
@@ -75,19 +117,18 @@
         </a-entity>
 
         <!-- 影っぽい楕円(接地感) -->
-        <a-entity position="0 -0.28 0" rotation="-90 0 0">
+        <a-entity position="0 -0.19 0" rotation="-90 0 0">
           <a-circle radius="0.3" material="color: #000; opacity: 0.25; transparent: true"
                     scale="1 0.6 1"></a-circle>
         </a-entity>
       </a-entity>
-
     </a-entity>
+
   </a-scene>
 
   <script>
-    const scene = document.querySelector('a-scene');
     const hint = document.getElementById('hint');
-    const target = document.querySelector('[mindar-image-target]');
+    const target = document.querySelector('#anchor');
     target.addEventListener('targetFound', () => { hint.style.display = 'none'; });
     target.addEventListener('targetLost',  () => { hint.style.display = 'block'; });
   </script>
