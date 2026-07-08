@@ -15,21 +15,47 @@
     }
   </style>
   <script>
-    // トラッキング結果をさらに補間して揺れを抑える安定化レイヤー。
-    // MindARのanchor(mindar-image-target)の姿勢を毎フレーム読み取り、
-    // 表示用エンティティへ lerp(位置) / slerp(回転) でなめらかに追従させる。
+    // 安定化レイヤー(ジャイロ複合フィルタ版)
+    // 前提: 名刺は固定、動くのは主にスマホ。
+    // ・ジャイロ(deviceorientation)でスマホの回転を毎フレーム取得
+    // ・「名刺のワールド姿勢 = デバイス姿勢 × 画像認識の姿勢」は名刺固定なら一定のはず
+    //   → このワールド姿勢だけを強めに平滑化(画像認識ノイズを吸収)
+    //   → 描画時はジャイロの最新値で逆変換 = スマホの回転には遅延ゼロで追従
+    // ・名刺側が動いた場合も、画像認識の測定値でワールド姿勢が更新されて追従(少し遅れて補正)
+    // ・ジャイロが使えない環境では従来のlerp/slerpスムージングにフォールバック
     AFRAME.registerComponent('smooth-follow', {
       schema: {
         target: { type: 'selector' },
-        posFactor: { default: 0.25 },  // 小さいほど滑らか(遅延増)
-        rotFactor: { default: 0.25 }
+        posFactor: { default: 0.15 },  // 小さいほど滑らか(名刺側が動いたときの補正は遅れる)
+        rotFactor: { default: 0.15 }
       },
       init() {
-        this.tPos = new THREE.Vector3();
-        this.tQuat = new THREE.Quaternion();
-        this.tScale = new THREE.Vector3();
-        this.snapNext = true;
+        this.tPos = new THREE.Vector3(); this.tQuat = new THREE.Quaternion(); this.tScale = new THREE.Vector3();
+        this.worldQuat = new THREE.Quaternion(); this.worldPos = new THREE.Vector3();
+        this.mWorldQuat = new THREE.Quaternion(); this.mWorldPos = new THREE.Vector3();
+        this.devQuat = new THREE.Quaternion(); this.devQuatInv = new THREE.Quaternion();
+        this._zee = new THREE.Vector3(0, 0, 1);
+        this._euler = new THREE.Euler();
+        this._q0 = new THREE.Quaternion();
+        this._q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+        this.hasGyro = false; this.gyroData = null; this.snapNext = true;
         this.el.object3D.visible = false;
+        window.addEventListener('deviceorientation', (e) => {
+          if (e.alpha === null) return;
+          this.gyroData = e; this.hasGyro = true;
+        });
+      },
+      updateDeviceQuat() {
+        const e = this.gyroData;
+        const alpha = THREE.MathUtils.degToRad(e.alpha || 0);
+        const beta  = THREE.MathUtils.degToRad(e.beta  || 0);
+        const gamma = THREE.MathUtils.degToRad(e.gamma || 0);
+        const orient = THREE.MathUtils.degToRad((screen.orientation && screen.orientation.angle) || 0);
+        this._euler.set(beta, alpha, -gamma, 'YXZ');
+        this.devQuat.setFromEuler(this._euler);
+        this.devQuat.multiply(this._q1);
+        this.devQuat.multiply(this._q0.setFromAxisAngle(this._zee, -orient));
+        this.devQuatInv.copy(this.devQuat).invert();
       },
       tick() {
         const anchor = this.data.target && this.data.target.object3D;
@@ -38,18 +64,51 @@
         if (!anchor.visible) { o.visible = false; this.snapNext = true; return; }
         anchor.updateMatrixWorld();
         anchor.matrixWorld.decompose(this.tPos, this.tQuat, this.tScale);
-        if (this.snapNext) {
-          o.position.copy(this.tPos);
-          o.quaternion.copy(this.tQuat);
+
+        if (this.hasGyro && this.gyroData) {
+          this.updateDeviceQuat();
+          // 測定値: 名刺のワールド姿勢(名刺固定なら一定になるはず)
+          this.mWorldQuat.copy(this.devQuat).multiply(this.tQuat);
+          this.mWorldPos.copy(this.tPos).applyQuaternion(this.devQuat);
+          if (this.snapNext) {
+            this.worldQuat.copy(this.mWorldQuat); this.worldPos.copy(this.mWorldPos);
+            this.snapNext = false;
+          } else {
+            this.worldQuat.slerp(this.mWorldQuat, this.data.rotFactor);
+            this.worldPos.lerp(this.mWorldPos, this.data.posFactor);
+          }
+          // 描画: 平滑化済みワールド姿勢を最新のジャイロで逆変換(回転は遅延ゼロ)
+          o.quaternion.copy(this.devQuatInv).multiply(this.worldQuat);
+          o.position.copy(this.worldPos).applyQuaternion(this.devQuatInv);
           o.scale.copy(this.tScale);
-          this.snapNext = false;
         } else {
-          o.position.lerp(this.tPos, this.data.posFactor);
-          o.quaternion.slerp(this.tQuat, this.data.rotFactor);
-          o.scale.lerp(this.tScale, this.data.posFactor);
+          // フォールバック: 従来の二段スムージング
+          if (this.snapNext) {
+            o.position.copy(this.tPos); o.quaternion.copy(this.tQuat); o.scale.copy(this.tScale);
+            this.snapNext = false;
+          } else {
+            o.position.lerp(this.tPos, 0.25);
+            o.quaternion.slerp(this.tQuat, 0.25);
+            o.scale.lerp(this.tScale, 0.25);
+          }
         }
         o.visible = true;
       }
+    });
+
+    // iOSはジャイロに明示的な許可が必要(ユーザー操作起点でのみ要求できる)
+    window.addEventListener('DOMContentLoaded', () => {
+      if (typeof DeviceOrientationEvent === 'undefined' ||
+          typeof DeviceOrientationEvent.requestPermission !== 'function') return; // Android等は不要
+      const btn = document.createElement('button');
+      btn.textContent = 'センサーを有効にする(推奨)';
+      btn.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:20;' +
+        'padding:10px 18px;border:0;border-radius:20px;background:#fff;color:#111;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.4)';
+      btn.onclick = async () => {
+        try { await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+        btn.remove();
+      };
+      document.body.appendChild(btn);
     });
   </script>
 </head>
